@@ -2,8 +2,8 @@ import os
 from google import genai
 
 
-PRIMARY_MODEL = "gemini-3.5-flash"
-FALLBACK_MODEL = "gemini-2.5-flash"
+PRIMARY_MODEL = "gemini-3.6-flash"
+FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 ISSUE_TITLE = os.environ.get("ISSUE_TITLE", "")
 ISSUE_BODY = os.environ.get("ISSUE_BODY", "")
@@ -153,10 +153,14 @@ def generate_content_with_fallback(client, prompt: str):
             model=model,
             contents=prompt,
         )
-    except Exception:
+    except Exception as error:
         if model == FALLBACK_MODEL:
             raise
 
+        print(
+            f"Gemini model {model} failed ({type(error).__name__}); trying {FALLBACK_MODEL}",
+            flush=True,
+        )
         return client.models.generate_content(
             model=FALLBACK_MODEL,
             contents=prompt,
