@@ -146,25 +146,24 @@ def build_prompt() -> str:
 
 
 def generate_content_with_fallback(client, prompt: str):
-    model = os.environ.get("GEMINI_MODEL") or PRIMARY_MODEL
+    primary_model = os.environ.get("GEMINI_MODEL") or PRIMARY_MODEL
+    models = (primary_model,) if primary_model == FALLBACK_MODEL else (primary_model, FALLBACK_MODEL)
 
-    try:
-        return client.models.generate_content(
-            model=model,
-            contents=prompt,
-        )
-    except Exception as error:
-        if model == FALLBACK_MODEL:
-            raise
+    for model in models:
+        try:
+            response = client.models.generate_content(model=model, contents=prompt)
+        except Exception as error:
+            if model == FALLBACK_MODEL:
+                raise
+            reason = type(error).__name__
+        else:
+            if (response.text or "").strip():
+                return response
+            if model == FALLBACK_MODEL:
+                raise ValueError(f"Gemini model {model} returned empty content.")
+            reason = "empty content"
 
-        print(
-            f"Gemini model {model} failed ({type(error).__name__}); trying {FALLBACK_MODEL}",
-            flush=True,
-        )
-        return client.models.generate_content(
-            model=FALLBACK_MODEL,
-            contents=prompt,
-        )
+        print(f"Gemini model {model} failed ({reason}); trying {FALLBACK_MODEL}", flush=True)
 
 
 def main():
@@ -177,7 +176,7 @@ def main():
 
     response = generate_content_with_fallback(client, build_prompt())
 
-    result = response.text or "Gemini没有返回批改结果。"
+    result = response.text
 
     with open("grade_result.md", "w", encoding="utf-8") as f:
         f.write(result)

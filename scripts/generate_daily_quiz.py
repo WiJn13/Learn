@@ -40,10 +40,10 @@ EXCLUDED_FILENAMES = {
 def is_allowed_file(path: Path) -> bool:
     relative_path = path.relative_to(ROOT)
 
-    # 只允许读取仓库根目录或 Learn/ 下的 day_XX.py
+    # 只允许读取仓库根目录或 Learn/ 下的 day_*.py 和 lesson_*.py
     if (
         relative_path.parent in {Path("."), Path("Learn")}
-        and path.name.startswith("day_")
+        and path.name.startswith(("day_", "lesson_"))
         and path.suffix.lower() == ".py"
     ):
         return True
@@ -182,22 +182,24 @@ def build_prompt(materials: str) -> str:
 
 
 def generate_content_with_fallback(client, prompt: str):
-    model = os.environ.get("GEMINI_MODEL") or PRIMARY_MODEL
+    primary_model = os.environ.get("GEMINI_MODEL") or PRIMARY_MODEL
+    models = (primary_model,) if primary_model == FALLBACK_MODEL else (primary_model, FALLBACK_MODEL)
 
-    try:
-        return client.models.generate_content(
-            model=model,
-            contents=prompt,
-        )
-    except Exception as error:
-        if model == FALLBACK_MODEL:
-            raise
+    for model in models:
+        try:
+            response = client.models.generate_content(model=model, contents=prompt)
+        except Exception as error:
+            if model == FALLBACK_MODEL:
+                raise
+            reason = type(error).__name__
+        else:
+            if (response.text or "").strip():
+                return response
+            if model == FALLBACK_MODEL:
+                raise ValueError(f"Gemini model {model} returned empty content.")
+            reason = "empty content"
 
-        print(f"Gemini model {model} failed ({type(error).__name__}); trying {FALLBACK_MODEL}", flush=True)
-        return client.models.generate_content(
-            model=FALLBACK_MODEL,
-            contents=prompt,
-        )
+        print(f"Gemini model {model} failed ({reason}); trying {FALLBACK_MODEL}", flush=True)
 
 
 def main():
@@ -209,15 +211,7 @@ def main():
     materials = build_materials(files)
 
     if not materials.strip():
-        quiz_text = """# Python每日小测
-
-今天没有读取到可用的学习文件。
-
-请检查仓库里是否有 `.py`、`.md` 或 `.txt` 文件。
-"""
-        OUTPUT_FILE.write_text(quiz_text, encoding="utf-8")
-        print(quiz_text)
-        return
+        raise RuntimeError("没有读取到可用的学习材料，无法生成小测。")
 
     client = genai.Client(api_key=api_key)
 
@@ -226,7 +220,7 @@ def main():
     response = generate_content_with_fallback(client, prompt)
     print(f"Gemini model version: {response.model_version}")
 
-    quiz_text = response.text or "Gemini没有返回内容，请检查API状态或模型名称。"
+    quiz_text = response.text
 
     OUTPUT_FILE.write_text(quiz_text, encoding="utf-8")
     print(quiz_text)
