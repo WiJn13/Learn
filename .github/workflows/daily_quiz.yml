@@ -2,15 +2,19 @@ name: Daily Python Quiz
 
 on:
   schedule:
-    # 2026 年 11 月工作日：北京时间 08:30 开始，后续时点重试
-    - cron: "30,45 0 * 11 1-5"
-    - cron: "0,15,30 1 * 11 1-5"
-    # 其他日期保留北京时间 19:30 / 19:45 = UTC 11:30 / 11:45
-    - cron: "30,45 11 * * *"
-    # 北京时间 20:00 / 20:15 / 20:30 = UTC 12:00 / 12:15 / 12:30
-    - cron: "0,15,30 12 * * *"
+    # 北京时间工作日 08:30，随后重试。
+    - cron: "30,45 0 * * 1-5"
+    - cron: "0,15,30 1 * * 1-5"
+    # 北京时间周末 19:30，随后重试。
+    - cron: "30,45 11 * * 0,6"
+    - cron: "0,15,30 12 * * 0,6"
 
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Generate the quiz without publishing an issue
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,29 +29,38 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Check whether scheduled run is ready
+      - name: Resolve the quiz date and check the schedule
         id: ready
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
         run: |
-          if [ "${{ github.event_name }}" != "schedule" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          python3 - <<'PYTHON'
+          import os
+          from datetime import datetime, time, timedelta
+          from zoneinfo import ZoneInfo
 
-          NOW_UTC=$(date -u '+%H%M')
-          BEIJING_DAY=$(TZ=Asia/Shanghai date '+%Y-%m-%u')
-          # 只调整 2026 年 11 月工作日；周末和其他月份保留晚间窗口。
-          if [[ "$BEIJING_DAY" =~ ^2026-11-[1-5]$ ]]; then
-            WINDOW_START=30
-            WINDOW_END=430
-          else
-            WINDOW_START=1130
-            WINDOW_END=1530
-          fi
-          if [ "$NOW_UTC" -ge "$WINDOW_START" ] && [ "$NOW_UTC" -lt "$WINDOW_END" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          fi
+          now = datetime.now(ZoneInfo("Asia/Shanghai"))
+          quiz_date = now.date()
+          manual = os.environ["EVENT_NAME"] == "workflow_dispatch"
+          morning_trigger = os.environ["EVENT_SCHEDULE"].endswith(" 1-5")
+
+          # An evening run can arrive the next morning. Keep its original quiz date.
+          cutoff = time(6) if manual else time(8, 30)
+          if (manual or not morning_trigger) and now.time() < cutoff:
+              quiz_date -= timedelta(days=1)
+
+          morning_quiz = quiz_date.weekday() < 5
+          slot = time(8, 30) if morning_quiz else time(19, 30)
+          scheduled_for = datetime.combine(quiz_date, slot, now.tzinfo)
+          ready = manual or (morning_trigger == morning_quiz and now >= scheduled_for)
+
+          print(f"Quiz scheduled for {scheduled_for.isoformat()}, started at {now.isoformat()}, ready={ready}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
+              outputs.write(f"ready={str(ready).lower()}\n")
+              outputs.write(f"quiz_date={quiz_date.isoformat()}\n")
+              outputs.write(f"title=Python每日小测 - {quiz_date.isoformat()} {slot:%H:%M}\n")
+          PYTHON
 
       - name: Check out repository
         if: steps.ready.outputs.ready == 'true'
@@ -64,14 +77,11 @@ jobs:
         id: existing_issue
         env:
           GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ steps.ready.outputs.title }}
         run: |
-          DATE=$(python -c "from datetime import datetime, timezone, timedelta; bj=datetime.now(timezone.utc) + timedelta(hours=8); print((bj.date() - (timedelta(days=1) if bj.hour < 6 else timedelta())).isoformat())")
-          QUIZ_SLOT=$(python -c "from datetime import date; import sys; d=date.fromisoformat(sys.argv[1]); print('08:30' if d.year == 2026 and d.month == 11 and d.weekday() < 5 else '19:30')" "$DATE")
-          TITLE="Python每日小测 - $DATE $QUIZ_SLOT"
-          EXISTING_TITLE=$(gh issue list --state all --search "$TITLE in:title" --json title --jq '.[].title' | grep -Fx "$TITLE" || true)
+          ISSUES=$(gh issue list --state all --search "$TITLE in:title" --json title --jq '.[].title')
+          EXISTING_TITLE=$(grep -Fx "$TITLE" <<< "$ISSUES" || true)
 
-          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
-          echo "quiz_date=$DATE" >> "$GITHUB_OUTPUT"
           if [ -n "$EXISTING_TITLE" ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "Target quiz issue already exists: $TITLE"
@@ -90,15 +100,19 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-          QUIZ_DATE: ${{ steps.existing_issue.outputs.quiz_date }}
+          QUIZ_DATE: ${{ steps.ready.outputs.quiz_date }}
         run: |
           python scripts/generate_daily_quiz.py
 
       - name: Create GitHub issue
-        if: steps.ready.outputs.ready == 'true' && steps.existing_issue.outputs.exists != 'true'
+        if: >-
+          steps.ready.outputs.ready == 'true' &&
+          steps.existing_issue.outputs.exists != 'true' &&
+          !inputs.verify_only
         env:
           GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ steps.ready.outputs.title }}
         run: |
           gh issue create \
-            --title "${{ steps.existing_issue.outputs.title }}" \
+            --title "$TITLE" \
             --body-file today_quiz.md

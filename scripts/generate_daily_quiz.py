@@ -223,6 +223,7 @@ def main():
     prompt = build_prompt(materials)
 
     response = generate_content_with_fallback(client, prompt)
+    print(f"Gemini model version: {response.model_version}")
 
     quiz_text = response.text or "Gemini没有返回内容，请检查API状态或模型名称。"
 
