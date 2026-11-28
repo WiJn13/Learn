@@ -2,12 +2,19 @@ name: Daily Python Quiz
 
 on:
   schedule:
-    # 北京时间工作日 08:30，随后重试。
-    - cron: "30,45 0 * * 1-5"
-    - cron: "0,15,30 1 * * 1-5"
-    # 北京时间周末 19:30，随后重试。
-    - cron: "30,45 11 * * 0,6"
-    - cron: "0,15,30 12 * * 0,6"
+    # Start preparing before 08:30 on weekdays and 19:30 on weekends.
+    - cron: "53 7 * * 1-5"
+      timezone: Asia/Shanghai
+    - cron: "13,30,45 8 * * 1-5"
+      timezone: Asia/Shanghai
+    - cron: "15,30 9 * * 1-5"
+      timezone: Asia/Shanghai
+    - cron: "53 18 * * 0,6"
+      timezone: Asia/Shanghai
+    - cron: "13,30,45 19 * * 0,6"
+      timezone: Asia/Shanghai
+    - cron: "15,30 20 * * 0,6"
+      timezone: Asia/Shanghai
 
   workflow_dispatch:
     inputs:
@@ -53,12 +60,15 @@ jobs:
           morning_quiz = quiz_date.weekday() < 5
           slot = time(8, 30) if morning_quiz else time(19, 30)
           scheduled_for = datetime.combine(quiz_date, slot, now.tzinfo)
-          ready = manual or (morning_trigger == morning_quiz and now >= scheduled_for)
+          preparation_starts = scheduled_for - timedelta(minutes=37)
+          ready = manual or (morning_trigger == morning_quiz and now >= preparation_starts)
+          publish_at = 0 if manual else int(scheduled_for.timestamp())
 
           print(f"Quiz scheduled for {scheduled_for.isoformat()}, started at {now.isoformat()}, ready={ready}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
               outputs.write(f"ready={str(ready).lower()}\n")
               outputs.write(f"quiz_date={quiz_date.isoformat()}\n")
+              outputs.write(f"publish_at={publish_at}\n")
               outputs.write(f"title=Python每日小测 - {quiz_date.isoformat()} {slot:%H:%M}\n")
           PYTHON
 
@@ -112,7 +122,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TITLE: ${{ steps.ready.outputs.title }}
+          PUBLISH_AT: ${{ steps.ready.outputs.publish_at }}
         run: |
+          remaining=$((PUBLISH_AT - $(date +%s)))
+          if (( remaining > 0 )); then
+            echo "Quiz ready. Waiting $remaining seconds for its scheduled publication time."
+            sleep "$remaining"
+          fi
+
           gh issue create \
             --title "$TITLE" \
             --body-file today_quiz.md
