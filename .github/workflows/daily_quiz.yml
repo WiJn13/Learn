@@ -2,19 +2,15 @@ name: Daily Python Quiz
 
 on:
   schedule:
-    # Start preparing before 08:30 on weekdays and 19:30 on weekends.
-    - cron: "53 7 * * 1-5"
-      timezone: Asia/Shanghai
-    - cron: "13,30,45 8 * * 1-5"
-      timezone: Asia/Shanghai
-    - cron: "15,30 9 * * 1-5"
-      timezone: Asia/Shanghai
-    - cron: "53 18 * * 0,6"
-      timezone: Asia/Shanghai
-    - cron: "13,30,45 19 * * 0,6"
-      timezone: Asia/Shanghai
-    - cron: "15,30 20 * * 0,6"
-      timezone: Asia/Shanghai
+    # GitHub evaluates these rules in UTC. The first weekday run is 23:53 UTC
+    # on the previous day, which is 07:53 in Shanghai from Monday to Friday.
+    - cron: "53 23 * * 0-4"
+    - cron: "13,30,45 0 * * 1-5"
+    - cron: "15,30 1 * * 1-5"
+    # Weekend preparation starts at 10:53 UTC (18:53 in Shanghai).
+    - cron: "53 10 * * 0,6"
+    - cron: "13,30,45 11 * * 0,6"
+    - cron: "15,30 12 * * 0,6"
 
   workflow_dispatch:
     inputs:
@@ -50,7 +46,7 @@ jobs:
           now = datetime.now(ZoneInfo("Asia/Shanghai"))
           quiz_date = now.date()
           manual = os.environ["EVENT_NAME"] == "workflow_dispatch"
-          morning_trigger = os.environ["EVENT_SCHEDULE"].endswith(" 1-5")
+          morning_trigger = not manual and os.environ["EVENT_SCHEDULE"].split()[1] in {"23", "0", "1"}
 
           # An evening run can arrive the next morning. Keep its original quiz date.
           cutoff = time(6) if manual else time(8, 30)
