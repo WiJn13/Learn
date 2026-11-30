@@ -20,7 +20,7 @@ export default {
       try {
         response = await fetch(dispatchUrl, {
           method: "POST",
-          redirect: "error",
+          redirect: "manual",
           signal: AbortSignal.timeout(15000),
           headers: {
             Accept: "application/vnd.github+json",
