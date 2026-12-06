@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from time import sleep
 from datetime import datetime, timezone, timedelta
 
 from google import genai
@@ -184,22 +185,39 @@ def build_prompt(materials: str) -> str:
 def generate_content_with_fallback(client, prompt: str):
     primary_model = os.environ.get("GEMINI_MODEL") or PRIMARY_MODEL
     models = (primary_model,) if primary_model == FALLBACK_MODEL else (primary_model, FALLBACK_MODEL)
+    retry_delays = (30, 60, 120)
+    transient_codes = {500, 502, 503, 504}
 
-    for model in models:
-        try:
-            response = client.models.generate_content(model=model, contents=prompt)
-        except Exception as error:
-            if model == FALLBACK_MODEL:
-                raise
-            reason = type(error).__name__
-        else:
-            if (response.text or "").strip():
-                return response
-            if model == FALLBACK_MODEL:
-                raise ValueError(f"Gemini model {model} returned empty content.")
-            reason = "empty content"
+    for attempt in range(len(retry_delays) + 1):
+        last_error = None
+        retryable = False
 
-        print(f"Gemini model {model} failed ({reason}); trying {FALLBACK_MODEL}", flush=True)
+        for model in models:
+            try:
+                response = client.models.generate_content(model=model, contents=prompt)
+            except Exception as error:
+                last_error = error
+                code = getattr(error, "code", None)
+                retryable |= code in transient_codes
+                reason = f"{type(error).__name__}, HTTP {code}" if code else type(error).__name__
+            else:
+                if (response.text or "").strip():
+                    return response
+                last_error = ValueError(f"Gemini model {model} returned empty content.")
+                reason = "empty content"
+
+            print(
+                f"Gemini model {model} failed ({reason}); "
+                f"attempt {attempt + 1}/{len(retry_delays) + 1}",
+                flush=True,
+            )
+
+        if not retryable or attempt == len(retry_delays):
+            raise last_error
+
+        delay = retry_delays[attempt]
+        print(f"Retrying Gemini models in {delay} seconds", flush=True)
+        sleep(delay)
 
 
 def main():
